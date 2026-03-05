@@ -1,64 +1,45 @@
-# 💬 Chatbot Hỏi Đáp Tiếng Việt (Retrieval-based + RAG)
+# Chatbot Hỏi Đáp Tiếng Việt
 
-Chatbot hỏi đáp tiếng Việt:
+Chatbot hỏi đáp tiếng Việt sử dụng TF-IDF + Cosine Similarity, có thể bật thêm RAG (Gemini) để viết lại câu trả lời.
 
-- **Retrieval**: dùng **TF-IDF + Cosine Similarity** để tìm câu trả lời từ bộ dữ liệu hơn **110,000 cặp hỏi–đáp**.
-- **(Tuỳ chọn) RAG**: sau khi retrieve được câu trả lời, gọi **Gemini** để viết lại câu trả lời tự nhiên hơn.
-
-##  Cấu trúc
+## Cấu trúc
 
 ```
-├── main.py              # Tiền xử lý, TF-IDF, chatbot CLI
-├── app.py               # Giao diện web (Streamlit)
+├── main.py              # Xử lý text, TF-IDF, chatbot CLI
+├── app.py               # Giao diện Streamlit
 ├── requirements.txt
-    └── data/
-        └── vi-QA.csv        # Dataset ~110k cặp (question, answers)
+└── data/
+    └── vi-QA.csv        # ~110k câu hỏi-đáp
 ```
 
-## 🚀 Cài đặt & Chạy
+## Chạy
 
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Mở trình duyệt tại `http://localhost:8501`
+Mở `http://localhost:8501`
 
-### Bật RAG (Gemini)
+### Bật RAG
 
-- Cách 1 (khuyên dùng): đặt biến môi trường `GEMINI_API_KEY` rồi chạy app.
-
-PowerShell:
+Set biến môi trường rồi chạy:
 
 ```powershell
-$env:GEMINI_API_KEY = "AIzaSy..."
+$env:GEMINI_API_KEY = "your_key_here"
 streamlit run app.py
 ```
 
-- Cách 2: dán API key vào ô `GEMINI_API_KEY (tuỳ chọn)` trong sidebar.
+Hoặc dán key vào sidebar.
 
-## 🛠️ Công nghệ
+## Cách hoạt động
 
-| Thành phần | Công nghệ |
-|---|---|
-| Tiền xử lý tiếng Việt | Regex + [underthesea](https://github.com/undertheseanlp/underthesea) |
-| Biểu diễn văn bản | TF-IDF (scikit-learn) |
-| So khớp câu hỏi | Cosine Similarity |
-| Giao diện | Streamlit |
+1. Nhập câu hỏi tiếng Việt
+2. Chuẩn hóa (lowercase, bỏ ký tự đặc biệt, tách từ)
+3. Chuyển thành vector TF-IDF
+4. Tính Cosine Similarity với tất cả câu hỏi trong dataset
+5. Trả câu trả lời có score cao nhất
 
-## ⚙️ Cách hoạt động
+## Dataset
 
-1. Người dùng nhập câu hỏi tiếng Việt
-2. Hệ thống **chuẩn hóa** câu hỏi (lowercase, xóa ký tự đặc biệt, tách từ tiếng Việt)
-3. Biến câu hỏi thành **vector TF-IDF**
-4. Tính **Cosine Similarity** với tất cả câu hỏi trong dataset
-5. Trả về câu trả lời tương ứng với câu hỏi có **score cao nhất**
-
-## 📊 Dataset
-
-File `data/vi-QA.csv` gồm 2 cột:
-
-| Cột | Mô tả |
-|---|---|
-| `question` | Câu hỏi tiếng Việt |
-| `answers` | Câu trả lời tương ứng |
+`data/vi-QA.csv` gồm 2 cột: `question` và `answers`.

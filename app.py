@@ -1,117 +1,60 @@
 import os
-import re
 import numpy as np
 import streamlit as st
-
-from main import (
-    build_tfidf_matrix,
-    load_all_questions_and_answers,
-    normalize_text,
-    tokenize_vi,
-)
+from main import build_tfidf_matrix, load_all_questions_and_answers
 from sklearn.metrics.pairwise import cosine_similarity
 
-# ── API key ──
-# Không bao giờ ghi API key vào code / Git.
-# Mặc định lấy từ biến môi trường GEMINI_API_KEY (khuyên dùng).
-DEFAULT_GEMINI_API_KEY: str = os.environ.get("GEMINI_API_KEY", "").strip()
+# Lấy API key từ biến môi trường
+DEFAULT_GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
-# ── Ngưỡng điểm ──
-THRESHOLD_NO_MATCH = 0.05   # dưới mức này → thử small talk hoặc "không hiểu"
-THRESHOLD_UNSURE  = 0.25   # dưới mức này → trả lời kèm cảnh báo + gợi ý
+# Ngưỡng
+THRESHOLD_NO_MATCH = 0.05
+THRESHOLD_UNSURE = 0.25
 
 
-
-
-
-# ╔══════════════════════════════════════════════════════════════╗
-# ║  CUSTOM CSS — giao diện đẹp, hiện đại                       ║
-# ╚══════════════════════════════════════════════════════════════╝
-def inject_custom_css():
+# ========== CSS ==========
+def inject_css():
     st.markdown("""
     <style>
-    /* ── Import Google Font ── */
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-    /* ── Global ── */
-    html, body, [class*="css"] {
-        font-family: 'Inter', sans-serif;
-    }
+    html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
 
-    /* ── Header gradient ── */
-    .header-container {
+    .header-box {
         background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        padding: 2rem 2rem 1.5rem;
-        border-radius: 16px;
-        margin-bottom: 1.5rem;
+        padding: 2rem; border-radius: 16px; margin-bottom: 1.5rem;
         box-shadow: 0 8px 32px rgba(102, 126, 234, 0.25);
     }
-    .header-container h1 {
-        color: white;
-        font-size: 1.8rem;
-        font-weight: 700;
-        margin: 0;
-    }
-    .header-container p {
-        color: rgba(255,255,255,0.85);
-        font-size: 0.95rem;
-        margin: 0.4rem 0 0;
-    }
+    .header-box h1 { color: white; font-size: 1.8rem; font-weight: 700; margin: 0; }
+    .header-box p { color: rgba(255,255,255,0.85); font-size: 0.95rem; margin: 0.4rem 0 0; }
 
-    /* ── Sidebar ── */
-    section[data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #1e1e2f 0%, #2d2d44 100%);
-    }
-    section[data-testid="stSidebar"] * {
-        color: #e0e0e0 !important;
-    }
-    section[data-testid="stSidebar"] .stCheckbox label span {
-        color: #e0e0e0 !important;
-    }
+    section[data-testid="stSidebar"] { background: linear-gradient(180deg, #1e1e2f, #2d2d44); }
+    section[data-testid="stSidebar"] * { color: #e0e0e0 !important; }
 
-    /* ── Chat messages ── */
     .stChatMessage {
-        border-radius: 12px !important;
-        margin-bottom: 0.6rem !important;
-        padding: 0.8rem 1rem !important;
-        animation: fadeIn 0.3s ease-in;
+        border-radius: 12px !important; margin-bottom: 0.6rem !important;
+        padding: 0.8rem 1rem !important; animation: fadeIn 0.3s ease-in;
     }
     @keyframes fadeIn {
         from { opacity: 0; transform: translateY(8px); }
         to   { opacity: 1; transform: translateY(0); }
     }
 
-    /* ── Expander cho debug info ── */
-    .streamlit-expanderHeader {
-        font-size: 0.8rem !important;
-        color: #888 !important;
-    }
-
-    /* ── Suggestion pills ── */
     .suggestion-pill {
         display: inline-block;
         background: linear-gradient(135deg, #667eea22, #764ba222);
         border: 1px solid #667eea55;
-        padding: 0.4rem 1rem;
-        border-radius: 20px;
-        margin: 0.25rem 0.3rem;
-        font-size: 0.85rem;
-        color: #667eea;
-        cursor: default;
-        transition: all 0.2s;
+        padding: 0.4rem 1rem; border-radius: 20px;
+        margin: 0.25rem 0.3rem; font-size: 0.85rem;
+        color: #667eea; cursor: default;
     }
     .suggestion-pill:hover {
         background: linear-gradient(135deg, #667eea44, #764ba244);
-        box-shadow: 0 2px 8px rgba(102,126,234,0.2);
     }
 
-    /* ── Score badge ── */
     .score-badge {
-        display: inline-block;
-        padding: 2px 10px;
-        border-radius: 12px;
-        font-size: 0.75rem;
-        font-weight: 600;
+        display: inline-block; padding: 2px 10px;
+        border-radius: 12px; font-size: 0.75rem; font-weight: 600;
     }
     .score-high   { background: #d4edda; color: #155724; }
     .score-medium { background: #fff3cd; color: #856404; }
@@ -120,115 +63,84 @@ def inject_custom_css():
     """, unsafe_allow_html=True)
 
 
-# ╔══════════════════════════════════════════════════════════════╗
-# ║  Load dữ liệu (cache)                                       ║
-# ╚══════════════════════════════════════════════════════════════╝
+# ========== Load dữ liệu (cache) ==========
 @st.cache_resource
-def load_chatbot_model(csv_path: str):
-    questions, answers = load_all_questions_and_answers(csv_path=csv_path)
-    vectorizer, question_matrix = build_tfidf_matrix(questions)
-    return questions, answers, vectorizer, question_matrix
+def load_model(csv_path):
+    questions, answers = load_all_questions_and_answers(csv_path)
+    vectorizer, matrix = build_tfidf_matrix(questions)
+    return questions, answers, vectorizer, matrix
 
 
-# ╔══════════════════════════════════════════════════════════════╗
-# ║  Tìm câu trả lời + top gợi ý                               ║
-# ╚══════════════════════════════════════════════════════════════╝
-def find_best_answer(user_query, questions, answers, vectorizer, question_matrix, top_k=3):
-    if not user_query.strip():
+# ========== Tìm câu trả lời ==========
+def find_best_answer(query, questions, answers, vectorizer, matrix, top_k=3):
+    if not query.strip():
         return None, None, 0.0, []
 
-    user_vector = vectorizer.transform([user_query])
-    sims = cosine_similarity(user_vector, question_matrix)[0]
+    vec = vectorizer.transform([query])
+    sims = cosine_similarity(vec, matrix)[0]
+    top_idx = np.argsort(sims)[::-1][:top_k]
 
-    # Top-K indices
-    top_indices = np.argsort(sims)[::-1][:top_k]
+    best = top_idx[0]
+    best_score = float(sims[best])
 
-    best_index = top_indices[0]
-    best_score = float(sims[best_index])
-
-    # Gợi ý: lấy top-K câu hỏi khác (trừ câu tốt nhất)
+    # gợi ý top-k (trừ câu tốt nhất)
     suggestions = []
-    for idx in top_indices[1:]:
-        if float(sims[idx]) > 0.05:
-            suggestions.append(questions[idx])
+    for i in top_idx[1:]:
+        if sims[i] > 0.05:
+            suggestions.append(questions[i])
 
     if best_score < THRESHOLD_NO_MATCH:
         return None, None, best_score, suggestions
 
-    return questions[best_index], answers[best_index], best_score, suggestions
+    return questions[best], answers[best], best_score, suggestions
 
 
-#====================================================================
-def format_answer(user_query: str, matched_question: str, raw_answer: str, score: float) -> str:
-    """
-    Xử lý câu trả lời từ DB cho tự nhiên hơn, thêm ngữ cảnh.
-    Được dùng khi KHÔNG bật RAG hoặc Gemini lỗi.
-    """
+def format_answer(raw_answer, score):
+    """Format câu trả lời tùy theo score."""
     if score >= THRESHOLD_UNSURE:
         return raw_answer
-    # Score trung bình (khớp nhưng không chắc chắn)
     return (
         f"Mình nghĩ câu trả lời có thể là:\n\n"
         f"> {raw_answer}\n\n"
-        f"_Nếu chưa đúng ý bạn, thử hỏi cách khác nhé!_ 🤔"
+        f"_Nếu chưa đúng ý, thử hỏi cách khác nhé!_ 🤔"
     )
 
 
-# ╔══════════════════════════════════════════════════════════════╗
-# ║  Gọi Gemini viết lại (RAG)                                  ║
-# ╚══════════════════════════════════════════════════════════════╝
-def rewrite_with_gemini(
-    api_key: str,
-    user_query: str,
-    matched_question: str,
-    matched_answer: str,
-) -> tuple[str | None, str | None]:
-    """
-    Trả về (rewritten_text, error_message).
-    - Nếu thành công: (text, None)
-    - Nếu lỗi: (None, "mô tả lỗi")
-    Chỉ thử 1 lần. Nếu lỗi rate-limit → cache lại để không thử nữa.
-    """
+# ========== Gọi Gemini (RAG) ==========
+def rewrite_with_gemini(api_key, user_query, matched_q, matched_ans):
+    """Gọi Gemini viết lại câu trả lời. Return (text, error)."""
     if not api_key:
         return None, "Chưa có API key."
 
-    # Nếu đã lỗi trước đó → skip luôn, không chờ
     if st.session_state.get("gemini_disabled"):
-        return None, "Gemini tạm tắt do lỗi trước đó. Tắt/bật RAG để thử lại."
+        return None, "Gemini tạm tắt do lỗi trước đó."
 
     try:
         import google.generativeai as genai
-
         genai.configure(api_key=api_key)
         model = genai.GenerativeModel("gemini-1.5-flash")
-        prompt = (
-            "Bạn là chatbot tiếng Việt thân thiện, trả lời ngắn gọn và tự nhiên.\n\n"
-            f"Câu hỏi của người dùng: {user_query}\n\n"
-            f"Thông tin từ cơ sở dữ liệu (câu hỏi tương tự): {matched_question}\n"
-            f"Câu trả lời tương ứng: {matched_answer}\n\n"
-            "Hãy trả lời người dùng dựa trên thông tin trên. "
-            "Viết lại cho tự nhiên, thân thiện, có thể thêm chi tiết hợp lý. "
-            "Chỉ trả lời nội dung, không giải thích thêm."
-        )
 
-        response = model.generate_content(prompt)
-        if response and getattr(response, "text", None):
-            return str(response.text).strip(), None
+        prompt = (
+            "Bạn là chatbot tiếng Việt thân thiện, trả lời ngắn gọn tự nhiên.\n\n"
+            f"Câu hỏi: {user_query}\n"
+            f"Câu hỏi tương tự trong DB: {matched_q}\n"
+            f"Câu trả lời: {matched_ans}\n\n"
+            "Viết lại câu trả lời cho tự nhiên, thân thiện. Chỉ trả lời nội dung."
+        )
+        resp = model.generate_content(prompt)
+        if resp and getattr(resp, "text", None):
+            return str(resp.text).strip(), None
         return None, "Gemini trả về rỗng."
 
     except Exception as e:
-        err_str = str(e)
-        print(f"[Gemini ERROR] {type(e).__name__}: {e}")
-        if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+        err = str(e)
+        if "429" in err or "RESOURCE_EXHAUSTED" in err:
             st.session_state["gemini_disabled"] = True
-            return None, "⏳ Gemini bị rate limit. Đã tự tắt RAG cho phiên này."
+            return None, "Gemini bị rate limit, đã tắt RAG."
         return None, f"Lỗi: {type(e).__name__}"
 
 
-# ╔══════════════════════════════════════════════════════════════╗
-# ║  Score badge HTML                                            ║
-# ╚══════════════════════════════════════════════════════════════╝
-def score_badge_html(score: float) -> str:
+def score_badge(score):
     if score >= THRESHOLD_UNSURE:
         cls, label = "score-high", "Khớp tốt"
     elif score >= THRESHOLD_NO_MATCH:
@@ -238,146 +150,126 @@ def score_badge_html(score: float) -> str:
     return f'<span class="score-badge {cls}">{label} — {score:.0%}</span>'
 
 
-# ╔══════════════════════════════════════════════════════════════╗
-# ║  MAIN APP                                                    ║
-# ╚══════════════════════════════════════════════════════════════╝
+# ========== APP ==========
 def main():
-    st.set_page_config(
-        page_title="Vietnamese QA Chatbot",
-        page_icon="💬",
-        layout="centered",
-    )
-    inject_custom_css()
+    st.set_page_config(page_title="Vietnamese QA Chatbot", page_icon="💬", layout="centered")
+    inject_css()
 
-    # ── Header ──
+    # Header
     st.markdown("""
-    <div class="header-container">
+    <div class="header-box">
         <h1>💬 Chatbot Hỏi Đáp Tiếng Việt</h1>
-        <p>Retrieval-based QA — Tìm kiếm câu trả lời từ hơn 100k cặp hỏi–đáp bằng TF‑IDF &amp; Cosine Similarity</p>
+        <p>Tìm câu trả lời từ hơn 100k cặp hỏi–đáp bằng TF-IDF & Cosine Similarity</p>
     </div>
     """, unsafe_allow_html=True)
 
-    # ── Sidebar ──
+    # Sidebar
     with st.sidebar:
         st.markdown("### ⚙️ Cài đặt")
         st.markdown("---")
+
         use_rag = st.toggle("🤖 Dùng RAG (Gemini viết lại)", value=True)
-        st.caption("API key: ưu tiên đặt biến môi trường `GEMINI_API_KEY` (không commit lên Git).")
-        api_key_input = st.text_input(
-            "GEMINI_API_KEY (tuỳ chọn)",
-            value="" if DEFAULT_GEMINI_API_KEY else "",
-            placeholder="Dán API key ở đây nếu chưa set biến môi trường",
+        api_input = st.text_input(
+            "GEMINI_API_KEY", value="",
+            placeholder="Dán API key nếu chưa set biến môi trường",
             type="password",
         )
-        api_key: str = (api_key_input.strip() or DEFAULT_GEMINI_API_KEY).strip()
+        api_key = (api_input.strip() or DEFAULT_GEMINI_KEY).strip()
+
         if use_rag and not api_key:
-            st.warning("⚠️ Chưa có API key → RAG sẽ không hoạt động.")
+            st.warning("⚠️ Chưa có API key → RAG không hoạt động.")
         if use_rag:
             if st.session_state.get("gemini_disabled"):
-                st.warning("⚠️ Gemini bị rate limit. Nhấn nút bên dưới để thử lại.")
-                if st.button("🔄 Thử kết nối lại Gemini"):
+                st.warning("⚠️ Gemini bị rate limit.")
+                if st.button("🔄 Thử lại"):
                     st.session_state["gemini_disabled"] = False
                     st.rerun()
             else:
-                st.success("✅ RAG đang bật — Gemini sẽ viết lại câu trả lời.")
+                st.success("✅ RAG đang bật")
+
         st.markdown("---")
         st.markdown(
             "**Cách hoạt động:**\n"
-            "1. Nhận câu hỏi của bạn\n"
-            "2. Tìm câu hỏi giống nhất trong DB\n"
+            "1. Nhận câu hỏi\n"
+            "2. Tìm câu giống nhất trong DB\n"
             "3. Trả câu trả lời tương ứng\n"
             "4. _(RAG)_ Gemini viết lại cho mượt"
         )
         st.markdown("---")
-        if st.button("🗑️ Xoá lịch sử chat", use_container_width=True):
+        if st.button("🗑️ Xoá lịch sử", use_container_width=True):
             st.session_state.messages = []
             st.rerun()
 
-    # ── Load data ──
+    # Load data
     csv_path = "data/vi-QA.csv"
     try:
-        questions, answers, vectorizer, question_matrix = load_chatbot_model(csv_path)
-    except Exception as exc:
-        st.error(f"❌ Không thể tải dữ liệu từ `{csv_path}`: {exc}")
+        questions, answers, vectorizer, matrix = load_model(csv_path)
+    except Exception as e:
+        st.error(f"Không tải được dữ liệu: {e}")
         return
 
-    # ── Session state ──
+    # Session
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
-    # ── Welcome message ──
+    # Tin nhắn đầu
     if not st.session_state.messages:
         with st.chat_message("assistant", avatar="🤖"):
             st.markdown(
                 "**Xin chào!** 👋 Mình là chatbot hỏi đáp tiếng Việt.\n\n"
-                "Hãy hỏi mình bất cứ điều gì — mình sẽ tìm câu trả lời "
-                "phù hợp nhất từ cơ sở dữ liệu. Ví dụ:\n"
-                '- _"Bạn thích ăn gì?"_\n'
-                '- _"Hôm nay thời tiết thế nào?"_\n'
-                '- _"Tại sao bầu trời có màu xanh?"_'
+                "Hãy hỏi mình bất cứ điều gì nhé!"
             )
 
-    # ── Hiển thị lịch sử chat ──
+    # Hiển thị lịch sử
     for msg in st.session_state.messages:
         avatar = "👤" if msg["role"] == "user" else "🤖"
         with st.chat_message(msg["role"], avatar=avatar):
             st.markdown(msg["content"])
-            # Debug info
             if msg["role"] == "assistant" and msg.get("debug"):
-                debug = msg["debug"]
+                d = msg["debug"]
                 with st.expander("🔍 Chi tiết matching"):
-                    st.markdown(score_badge_html(debug["score"]), unsafe_allow_html=True)
-                    if debug.get("matched_question"):
-                        st.markdown(f"**Câu hỏi khớp:** {debug['matched_question']}")
-                    if debug.get("raw_answer"):
-                        st.markdown(f"**Trả lời gốc từ DB:** {debug['raw_answer']}")
-                # Gợi ý
+                    st.markdown(score_badge(d["score"]), unsafe_allow_html=True)
+                    if d.get("matched_question"):
+                        st.markdown(f"**Câu hỏi khớp:** {d['matched_question']}")
+                    if d.get("raw_answer"):
+                        st.markdown(f"**Trả lời gốc:** {d['raw_answer']}")
                 if msg.get("suggestions"):
                     st.markdown("**💡 Có thể bạn muốn hỏi:**")
-                    pills_html = "".join(
-                        f'<span class="suggestion-pill">{s}</span>'
-                        for s in msg["suggestions"]
-                    )
-                    st.markdown(pills_html, unsafe_allow_html=True)
+                    pills = "".join(f'<span class="suggestion-pill">{s}</span>' for s in msg["suggestions"])
+                    st.markdown(pills, unsafe_allow_html=True)
 
-    # ── Chat input ──
-    user_query = st.chat_input("Nhập câu hỏi tiếng Việt của bạn...")
+    # Chat input
+    user_query = st.chat_input("Nhập câu hỏi tiếng Việt...")
 
     if user_query:
-        # Hiển thị tin nhắn user
         st.session_state.messages.append({"role": "user", "content": user_query})
         with st.chat_message("user", avatar="👤"):
             st.markdown(user_query)
 
-        # ── Bước 1: tìm trong DB bằng TF-IDF ──
-        matched_q, raw_answer, score, suggestions = find_best_answer(
-            user_query, questions, answers, vectorizer, question_matrix, top_k=4,
+        # Tìm câu trả lời
+        matched_q, raw_ans, score, suggestions = find_best_answer(
+            user_query, questions, answers, vectorizer, matrix, top_k=4
         )
-        debug_info = {"score": score, "matched_question": matched_q, "raw_answer": raw_answer}
+        debug = {"score": score, "matched_question": matched_q, "raw_answer": raw_ans}
 
         if matched_q is None:
-            bot_text = (
-                "Xin lỗi, mình chưa tìm được câu trả lời phù hợp. 😅\n\n"
-                "Bạn thử hỏi theo cách khác được không?"
-            )
+            bot_text = "Xin lỗi, mình chưa tìm được câu trả lời phù hợp. 😅\n\nThử hỏi cách khác?"
         else:
-            # ── Bước 2: dùng Gemini viết lại nếu RAG bật ──
             if use_rag and api_key:
-                rewritten, gemini_err = rewrite_with_gemini(api_key, user_query, matched_q, raw_answer or "")
+                rewritten, err = rewrite_with_gemini(api_key, user_query, matched_q, raw_ans or "")
                 if rewritten:
                     bot_text = rewritten
                 else:
-                    fallback = format_answer(user_query, matched_q, raw_answer or "", score)
-                    bot_text = f"{fallback}\n\n---\n⚠️ _Lỗi RAG: {gemini_err}_"
+                    bot_text = format_answer(raw_ans or "", score)
+                    bot_text += f"\n\n---\n⚠️ _Lỗi RAG: {err}_"
             else:
-                bot_text = format_answer(user_query, matched_q, raw_answer or "", score)
+                bot_text = format_answer(raw_ans or "", score)
 
-        # Lưu + hiển thị
-        score = debug_info["score"]
+        # Lưu và hiển thị
         msg_data = {
             "role": "assistant",
             "content": bot_text,
-            "debug": debug_info,
+            "debug": debug,
             "suggestions": suggestions if score < THRESHOLD_UNSURE else [],
         }
         st.session_state.messages.append(msg_data)
@@ -385,18 +277,15 @@ def main():
         with st.chat_message("assistant", avatar="🤖"):
             st.markdown(bot_text)
             with st.expander("🔍 Chi tiết matching"):
-                st.markdown(score_badge_html(score), unsafe_allow_html=True)
-                if debug_info.get("matched_question"):
-                    st.markdown(f"**Câu hỏi khớp:** {debug_info['matched_question']}")
-                if debug_info.get("raw_answer"):
-                    st.markdown(f"**Trả lời gốc từ DB:** {debug_info['raw_answer']}")
+                st.markdown(score_badge(score), unsafe_allow_html=True)
+                if debug.get("matched_question"):
+                    st.markdown(f"**Câu hỏi khớp:** {debug['matched_question']}")
+                if debug.get("raw_answer"):
+                    st.markdown(f"**Trả lời gốc:** {debug['raw_answer']}")
             if msg_data["suggestions"]:
                 st.markdown("**💡 Có thể bạn muốn hỏi:**")
-                pills_html = "".join(
-                    f'<span class="suggestion-pill">{s}</span>'
-                    for s in msg_data["suggestions"]
-                )
-                st.markdown(pills_html, unsafe_allow_html=True)
+                pills = "".join(f'<span class="suggestion-pill">{s}</span>' for s in msg_data["suggestions"])
+                st.markdown(pills, unsafe_allow_html=True)
 
 
 if __name__ == "__main__":
